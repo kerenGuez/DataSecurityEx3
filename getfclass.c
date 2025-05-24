@@ -1,23 +1,33 @@
-/* getfclass.c – print the file’s MLS label (unsigned int only) */
-#define _GNU_SOURCE
-#include <sys/xattr.h>
 #include <stdio.h>
-#include <errno.h>
+#include <stdlib.h>
+#include <sys/xattr.h>
+#include <errno.h> // Required for errno and ENODATA
 
-#define XATTR "security.compsec"
+#define COMPSEC_XATTR_NAME "security.compsec"
+#define COMPSEC_UNCLASSIFIED 0U
 
-int main(int argc, char **argv)
-{
-    if (argc != 2) { fprintf(stderr,"usage: %s FILE\n", argv[0]); return 1; }
+int main(int argc, char *argv[]) {
+    unsigned int classification = COMPSEC_UNCLASSIFIED; // Default
+    ssize_t ret;
 
-    unsigned int lvl = 0;
-    ssize_t n = getxattr(argv[1], XATTR, &lvl, sizeof(lvl));
-
-    if (n < 0 && errno != ENODATA) {   /* real error, not “attr missing”   */
-        perror("getxattr");
-        return 1;
+    if (argc != 2) {
+        return EXIT_FAILURE;
     }
-    /* ENODATA ⇒ default - already 0 in lvl                               */
-    printf("%u\n", lvl);
-    return 0;
+
+    char *filename = argv[1];
+    ret = getxattr(filename, COMPSEC_XATTR_NAME, &classification, sizeof(classification));
+
+    if (ret == -1) {
+        if (errno == ENODATA) {
+            classification = COMPSEC_UNCLASSIFIED;
+        } else {
+            return EXIT_FAILURE; // Signal error via exit code
+        }
+    } else if (ret != sizeof(unsigned int)) {
+        // Attribute exists but has an unexpected size or is empty (ret==0).
+        classification = COMPSEC_UNCLASSIFIED;
+    }
+
+    printf("%u\n", classification);
+    return EXIT_SUCCESS;
 }
