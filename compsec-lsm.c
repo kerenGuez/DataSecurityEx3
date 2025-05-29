@@ -71,6 +71,8 @@
 #include <linux/syslog.h>
 #include <linux/user_namespace.h>
 #include <linux/export.h>
+#include <linux/sched.h>
+
 
 //TODO: modified
 #include <linux/binfmts.h>
@@ -112,8 +114,16 @@ unsigned int get_process_classification(struct task_struct *task) {
     struct file *exe_file;
     struct dentry *exe_dentry = NULL;
 
-    exe_file = get_task_exe_file(task);
+    struct mm_struct *mm;
 
+    task_lock(task); // Acquire lock for task's mm
+    mm = task->mm;
+    if (mm) {
+        if (mm->exe_file) {
+            exe_file = get_file(mm->exe_file); // Manually increment reference
+        }
+    }
+    task_unlock(task); // Release lock
     if (exe_file) {
         // Get the dentry from the file structure
         exe_dentry = file_dentry(exe_file);
