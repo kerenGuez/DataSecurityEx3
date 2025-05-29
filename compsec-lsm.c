@@ -113,41 +113,41 @@ struct file_accesses {
 static unsigned int get_file_classification(struct dentry *dentry);
 
 unsigned int get_process_classification(struct task_struct *task) {
-  unsigned int classification = COMPSEC_UNCLASSIFIED; // Default
-    struct file *exe_file;
-    struct dentry *exe_dentry = NULL;
+  unsigned int classification = COMPSEC_UNCLASSIFIED;
+  struct file *exe_file = NULL;
+  struct dentry *exe_dentry = NULL;
 
-    struct mm_struct *mm;
+  struct mm_struct *mm;
+
   if (!task) {
       return classification;
   }
-    task_lock(task); // Acquire lock for task's mm
-    mm = task->mm;
-    if (mm) {
-        if (mm->exe_file) {
-          exe_file = mm->exe_file; // Assign the pointer
-          get_file(exe_file);      // Then increment its reference count        }
-    }
-  }
-    task_unlock(task); // Release lock
-    if (exe_file) {
-        // Get the dentry from the file structure
-        exe_dentry = exe_file->f_path.dentry;
-        if (exe_dentry) {
-            classification = get_file_classification(exe_dentry);
-        } else {
-            printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_process_classification: Could not get dentry for executable of task '%s' (PID %d).\n",
-                   task->comm, task_pid_nr(task));
-        }
-        fput(exe_file); // Release the reference obtained by get_task_exe_file
-    } else {
-        // This can happen if the process is a kernel thread,
-        // or if it's in a transient state during execve, or has exited.
-        printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_process_classification: No executable file found for task '%s' (PID %d).\n",
-               task->comm, task_pid_nr(task));
-    }
 
-    return classification;
+  task_lock(task);
+  mm = task->mm;
+  if (mm) {
+      if (mm->exe_file) {
+          exe_file = mm->exe_file;
+          get_file(exe_file);
+      }
+  }
+  task_unlock(task);
+
+  if (exe_file) {
+      exe_dentry = exe_file->f_path.dentry;
+      if (exe_dentry) {
+          classification = get_file_classification(exe_dentry);
+      } else {
+          printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_process_classification: Could not get dentry for executable of task '%s' (PID %d).\n",
+                 task->comm, task_pid_nr(task));
+      }
+      fput(exe_file);
+  } else {
+      printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_process_classification: No executable file found for task '%s' (PID %d). Treating as Unclassified.\n",
+             task->comm, task_pid_nr(task));
+  }
+
+  return classification;
 }
 
 /**
