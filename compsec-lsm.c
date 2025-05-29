@@ -74,6 +74,7 @@
 #include <linux/sched.h>
 
 
+
 //TODO: modified
 #include <linux/binfmts.h>
 #include <linux/module.h>
@@ -129,7 +130,7 @@ unsigned int get_process_classification(struct task_struct *task) {
     task_unlock(task); // Release lock
     if (exe_file) {
         // Get the dentry from the file structure
-        exe_dentry = file_dentry(exe_file);
+        exe_dentry = exe_file->f_path.dentry;
         if (exe_dentry) {
             classification = get_file_classification(exe_dentry);
         } else {
