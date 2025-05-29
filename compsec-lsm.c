@@ -107,18 +107,31 @@ struct file_accesses {
  * @cred: The credentials of the process.
  * Returns the classification level (0-3), or UNCLASSIFIED if not set or error.
  */
-static unsigned int get_process_classification(const struct cred *cred) {
-    unsigned int *p_class;
-    if (cred && cred->security) {
-        p_class = (unsigned int *)cred->security;
-        if (*p_class > COMPSEC_TOP_SECRET) { // Basic validation
-            printk(KERN_WARNING COMPSEC_LOG_PREFIX "Process PID %d has invalid classification %u, treating as Unclassified.\n",
-                   task_pid_nr(current), *p_class);
-            return COMPSEC_UNCLASSIFIED;
+unsigned int get_process_classification(struct task_struct *task) {
+  unsigned int classification = COMPSEC_UNCLASSIFIED; // Default
+    struct file *exe_file;
+    struct dentry *exe_dentry = NULL;
+
+    exe_file = get_task_exe_file(task);
+
+    if (exe_file) {
+        // Get the dentry from the file structure
+        exe_dentry = file_dentry(exe_file);
+        if (exe_dentry) {
+            classification = get_file_classification(exe_dentry);
+        } else {
+            printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_process_classification: Could not get dentry for executable of task '%s' (PID %d).\n",
+                   task->comm, task_pid_nr(task));
         }
-        return *p_class;
+        fput(exe_file); // Release the reference obtained by get_task_exe_file
+    } else {
+        // This can happen if the process is a kernel thread,
+        // or if it's in a transient state during execve, or has exited.
+        printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_process_classification: No executable file found for task '%s' (PID %d).\n",
+               task->comm, task_pid_nr(task));
     }
-    return COMPSEC_UNCLASSIFIED;
+
+    return classification;
 }
 
 /**
@@ -461,7 +474,7 @@ static int compsec_inode_follow_link(struct dentry *dentry, struct nameidata *na
 //TODO: modified
 static int compsec_inode_permission(struct inode *inode, int mask)
 {
-    const struct cred *cred = current_cred();
+    // const struct cred *cred = current_cred();
     unsigned int proc_class;
     unsigned int file_class;
     struct dentry *dentry; // Needed to get xattr for file_class
@@ -474,7 +487,7 @@ static int compsec_inode_permission(struct inode *inode, int mask)
     }
 
     // Get process classification
-    proc_class = get_process_classification(cred);
+    proc_class = get_process_classification(current);
 
     // Get file classification
     // We need a dentry to get xattrs. inode_permission only gives inode.
