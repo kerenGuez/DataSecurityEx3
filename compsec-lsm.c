@@ -309,7 +309,8 @@ static int compsec_bprm_set_creds(struct linux_binprm *bprm)
     }
 
     executable_class = get_file_classification(bprm->file->f_path.dentry);
-
+    printk(KERN_INFO COMPSEC_LOG_PREFIX "setcreds: PID %d (%s) CLASSIFICATION %u\n",
+           task_pid_nr(current), current->comm, executable_class);
     if (!bprm->cred->security) {
         p_process_class_ptr = kzalloc(sizeof(unsigned int), GFP_KERNEL);
         if (!p_process_class_ptr) {
@@ -501,7 +502,7 @@ static int compsec_inode_permission(struct inode *inode, int mask)
     if (task_pid_nr(current) == 1) {
         return 0; // Allow init process all access
     }
-
+    printk(KERN_DEBUG COMPSEC_LOG_PREFIX "inode_permission: checking inode %lu (PID %d)\n", inode->i_ino, task_pid_nr(current));
     // Get process classification
     proc_class = get_process_classification(current);
 
