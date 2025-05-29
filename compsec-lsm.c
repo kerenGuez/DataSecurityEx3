@@ -661,46 +661,47 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 {
 	struct dentry *d;
 	int len, ret;
-	void *data;
+	unsinged int *data;
 
 	if (!inode || !name || !buffer)
-		return -EINVAL;
+		return 0;
 
 	if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0)
-		return -EOPNOTSUPP;
+		return 0;
 
 	d = d_find_alias((struct inode *)inode);
 	if (!d)
-		return -ENOENT;
+		return 0;
 
-	len = vfs_getxattr(d, name, NULL, 0);
-// 	if (len < 0) {
-// 		ret = len;
-// 		goto out_dput;
-// 	}
+	len = vfs_getxattr(d, COMPSEC_XATTR_FULL_NAME, NULL, 0);
+	if (len < 0) {
+		ret = len;
+		goto out_dput;
+	}
 
-// 	if (!alloc) {
-// 		ret = len;
-// 		goto out_dput;
-// 	}
+	if (!alloc) {
+		ret = len;
+		goto out_dput;
+	}
 
-// 	data = kzalloc(len, GFP_KERNEL);
-// 	if (!data) {
-// 		ret = -ENOMEM;
-// 		goto out_dput;
-// 	}
+	data = kzalloc(len, GFP_KERNEL);
+	if (!data) {
+		ret = -ENOMEM;
+		goto out_dput;
+	}
 
-// 	ret = vfs_getxattr(d, name, data, len);
-// 	if (ret < 0) {
-// 		kfree(data);
-// 		goto out_dput;
-// 	}
+	ret = vfs_getxattr(d, COMPSEC_XATTR_FULL_NAME, data, len);
 
-// 	*buffer = data;
-// 	ret = len;
+	if (ret < 0) {
+		kfree(data);
+		goto out_dput;
+	}
 
-// out_dput:
-// 	dput(d);
+	*buffer = data;
+	ret = len;
+
+out_dput:
+	dput(d);
 	return ret;
 }
 
