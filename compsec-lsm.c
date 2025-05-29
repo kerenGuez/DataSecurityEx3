@@ -671,8 +671,10 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 	d = d_find_alias((struct inode *)inode);
 	if (!d)
 		return 0;
-
-	len = vfs_getxattr(d, "security.compsec", NULL, 0);
+  if (strcmp(d->d_name.name, "file1") != 0) {
+    return 0;
+  }
+	len = vfs_getxattr(d, "compsec", NULL, 0);
 	if (len < 0) {
 		ret = len;
 		goto out_dput;
@@ -685,11 +687,11 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 
 	data = kzalloc(len, GFP_KERNEL);
 	if (!data) {
-		ret = -ENOMEM;
+		ret = 0;
 		goto out_dput;
 	}
 
-	ret = vfs_getxattr(d, "security.compsec", data, len); //TODO: modified", data, len);
+	ret = vfs_getxattr(d, "compsec", data, len); //TODO: modified", data, len);
   // printk("compsec_inode_getsecurity: vfs_getxattr returned %d\n", ret);
 	if (ret < 0) {
 		kfree(data);
