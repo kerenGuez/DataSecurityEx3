@@ -665,7 +665,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 
 	if (!inode || !name || !buffer)
 		return 0;
-  printk(KERN_DEBUG COMPSEC_LOG_PREFIX "compsec_inode_getsecurity: inode %lu name %s\n", inode->i_ino, name);
+  // printk(KERN_DEBUG COMPSEC_LOG_PREFIX "compsec_inode_getsecurity: inode %lu name %s\n", inode->i_ino, name);
 	if (strncmp(name, "compsec", 7) != 0)
 		return 0;
 	d = d_find_alias((struct inode *)inode);
