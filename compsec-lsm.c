@@ -667,7 +667,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 		return -EINVAL;
 
 	if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0)
-		return -EOPNOTSUPP;
+		return 0;
 
 	d = d_find_alias((struct inode *)inode);
 	if (!d)
