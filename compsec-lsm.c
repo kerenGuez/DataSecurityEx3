@@ -109,6 +109,8 @@ struct file_accesses {
  * @cred: The credentials of the process.
  * Returns the classification level (0-3), or UNCLASSIFIED if not set or error.
  */
+static unsigned int get_file_classification(struct dentry *dentry);
+
 unsigned int get_process_classification(struct task_struct *task) {
   unsigned int classification = COMPSEC_UNCLASSIFIED; // Default
     struct file *exe_file;
@@ -120,9 +122,10 @@ unsigned int get_process_classification(struct task_struct *task) {
     mm = task->mm;
     if (mm) {
         if (mm->exe_file) {
-            exe_file = get_file(mm->exe_file); // Manually increment reference
-        }
+          exe_file = mm->exe_file; // Assign the pointer
+          get_file(exe_file);      // Then increment its reference count        }
     }
+  }
     task_unlock(task); // Release lock
     if (exe_file) {
         // Get the dentry from the file structure
