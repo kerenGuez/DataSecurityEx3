@@ -661,6 +661,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 {
 	struct dentry *d;
 	int len, ret;
+  int temp;
 	unsigned int *data;
 
 	if (!inode || !name || !buffer)
@@ -674,7 +675,8 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
   if (strcmp(d->d_name.name, "file1") != 0) {
     return 0;
   }
-	len = vfs_getxattr(d, "compsec", NULL, 0);
+	// len = vfs_getxattr(d, "compsec", NULL, 0);
+  len = 4;
 	if (len < 0) {
 		ret = len;
 		goto out_dput;
@@ -691,7 +693,10 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 		goto out_dput;
 	}
 
-	ret = vfs_getxattr(d, "compsec", data, len); //TODO: modified", data, len);
+	// ret = vfs_getxattr(d, "compsec", data, len); //TODO: modified", data, len);
+  tmp = 2;
+  *data = tmp;
+
   // printk("compsec_inode_getsecurity: vfs_getxattr returned %d\n", ret);
 	if (ret < 0) {
 		kfree(data);
