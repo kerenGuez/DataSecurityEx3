@@ -665,9 +665,9 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 
 	if (!inode || !name || !buffer)
 		return 0;
+  printk(KERN_DEBUG COMPSEC_LOG_PREFIX "compsec_inode_getsecurity: inode %lu name %s\n", inode->i_ino, name);
 	if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0)
 		return 0;
-
 	d = d_find_alias((struct inode *)inode);
 	if (!d)
 		return 0;
@@ -690,7 +690,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 	}
 
 	ret = vfs_getxattr(d, name, data, len);
-
+  printk("compsec_inode_getsecurity: vfs_getxattr returned %d\n", ret);
 	if (ret < 0) {
 		kfree(data);
 		goto out_dput;
