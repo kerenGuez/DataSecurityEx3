@@ -701,7 +701,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 
 out_dput:
 	dput(d);
-	return 0;
+	return ret;
 }
 
 static int compsec_inode_setsecurity(struct inode *inode, const char *name,
