@@ -118,7 +118,9 @@ unsigned int get_process_classification(struct task_struct *task) {
     struct dentry *exe_dentry = NULL;
 
     struct mm_struct *mm;
-
+  if (!task) {
+      return classification;
+  }
     task_lock(task); // Acquire lock for task's mm
     mm = task->mm;
     if (mm) {
