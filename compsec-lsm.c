@@ -40,8 +40,8 @@
 #include <linux/netfilter_ipv6.h>
 #include <linux/tty.h>
 #include <net/icmp.h>
-#include <net/ip.h>        /* for local_port_range[] */
-#include <net/tcp.h>        /* struct or_callable used in sock_rcv_skb */
+#include <net/ip.h>		/* for local_port_range[] */
+#include <net/tcp.h>		/* struct or_callable used in sock_rcv_skb */
 #include <net/inet_connection_sock.h>
 #include <net/net_namespace.h>
 #include <net/netlabel.h>
@@ -50,14 +50,14 @@
 #include <linux/atomic.h>
 #include <linux/bitops.h>
 #include <linux/interrupt.h>
-#include <linux/netdevice.h>    /* for network interface checks */
+#include <linux/netdevice.h>	/* for network interface checks */
 #include <linux/netlink.h>
 #include <linux/tcp.h>
 #include <linux/udp.h>
 #include <linux/dccp.h>
 #include <linux/quota.h>
-#include <linux/un.h>        /* for Unix socket types */
-#include <net/af_unix.h>    /* for Unix socket types */
+#include <linux/un.h>		/* for Unix socket types */
+#include <net/af_unix.h>	/* for Unix socket types */
 #include <linux/parser.h>
 #include <linux/nfs_mount.h>
 #include <net/ipv6.h>
@@ -71,137 +71,85 @@
 #include <linux/syslog.h>
 #include <linux/user_namespace.h>
 #include <linux/export.h>
-#include <linux/sched.h>
-
-
-
-//TODO: modified
-#include <linux/binfmts.h>
-#include <linux/module.h>
-// --- Definitions and Constants ---
-#define COMPSEC_XATTR_NAME_SUFFIX "compsec" // Suffix for the xattr (used with XATTR_SECURITY_PREFIX)
-#define COMPSEC_XATTR_FULL_NAME XATTR_SECURITY_PREFIX COMPSEC_XATTR_NAME_SUFFIX // Full name for kernel use
-
-// Classification levels (unsigned int)
-#define COMPSEC_UNCLASSIFIED 0U
-#define COMPSEC_CONFIDENTIAL 1U
-#define COMPSEC_SECRET       2U
-#define COMPSEC_TOP_SECRET   3U
-
-// Prefix for all kernel log messages from this module
-#define COMPSEC_LOG_PREFIX "compsec: "
-
-//TODO: modified
 
 
 #ifdef CONFIG_SECURITY_COMPSEC
 
-// TODO: modified
-//extern struct security_operations *security_ops;
-//TODO: modified
+#define COMPSEC_XATTR   "security.compsec"   /* 4-byte unsigned int on disk   */
+// --- Classification Level Definitions ---
+#define COMPSEC_CLASS_UNCLASSIFIED   0U
+#define COMPSEC_CLASS_CONFIDENTIAL 1U
+#define COMPSEC_CLASS_SECRET       2U
+#define COMPSEC_CLASS_TOP_SECRET   3U
+
+// Define the maximum valid classification level for easy validation
+#define COMPSEC_CLASS_MAX          COMPSEC_CLASS_TOP_SECRET
+
+extern struct security_operations *security_ops;
 
 struct file_accesses {
   unsigned int read;
   unsigned int write;
 };
 
-/**
- * get_process_classification - Retrieve the classification of the current process.
- * @cred: The credentials of the process.
- * Returns the classification level (0-3), or UNCLASSIFIED if not set or error.
- */
-static unsigned int get_file_classification(struct dentry *dentry);
-
-unsigned int get_process_classification(struct task_struct *task) {
-  unsigned int classification = COMPSEC_UNCLASSIFIED;
-  struct file *exe_file = NULL;
-  struct dentry *exe_dentry = NULL;
-
-  struct mm_struct *mm;
-
-  if (!task) {
-      return classification;
-  }
-
-  task_lock(task);
-  mm = task->mm;
-  if (mm) {
-      if (mm->exe_file) {
-          exe_file = mm->exe_file;
-          get_file(exe_file);
-      }
-  }
-  task_unlock(task);
-
-  if (exe_file) {
-      exe_dentry = exe_file->f_path.dentry;
-      if (exe_dentry) {
-          classification = get_file_classification(exe_dentry);
-      } else {
-          printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_process_classification: Could not get dentry for executable of task '%s' (PID %d).\n",
-                 task->comm, task_pid_nr(task));
-      }
-      fput(exe_file);
-  } else {
-      printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_process_classification: No executable file found for task '%s' (PID %d). Treating as Unclassified.\n",
-             task->comm, task_pid_nr(task));
-  }
-
-  return classification;
+// Helper to get the classification field from cred->security
+static inline unsigned int *get_process_security_field(const struct cred *c) {
+    if (!c) {
+        // Log a warning the first time this happens. This helps in debugging
+        // if such an unexpected condition occurs, without crashing the system
+        // immediately within this helper.
+        WARN_ON_ONCE(1); // The '1' means the condition for warning is true (i.e., c was NULL)
+        return NULL;     // Return NULL to the caller.
+    }
+    return (unsigned int *)c->security;
 }
 
 /**
- * get_file_classification - Retrieve the classification of a file.
- * @dentry: The dentry of the file.
- * Returns the classification level (0-3), or UNCLASSIFIED if not set, empty, or error.
+ * get_file_classification_from_dentry - Retrieves the security classification of a file.
+ * @dentry: The dentry object of the file.
+ *
+ * Reads the "security.compsec" extended attribute.
+ * Defaults to COMPSEC_CLASS_UNCLASSIFIED if xattr is missing, malformed,
+ * or contains an out-of-range value.
+ * Valid classification levels are 0 through COMPSEC_CLASS_MAX.
  */
-static unsigned int get_file_classification(struct dentry *dentry) {
-    unsigned int classification = COMPSEC_UNCLASSIFIED; // Default
-    int val_len;
-    // Buffer to hold the read value, must be passed to vfs_getxattr
-    unsigned int stored_class;
+static unsigned int get_file_classification_from_dentry(struct dentry *dentry) {
+    unsigned int classification_val;
+    int rc;
+    const unsigned int default_classification = COMPSEC_CLASS_UNCLASSIFIED;
 
-    if (!dentry || !dentry->d_inode) {
-        // printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_file_classification: Invalid dentry or inode.\n");
-        return COMPSEC_UNCLASSIFIED;
+    if (!dentry) {
+        WARN_ON_ONCE(1);
+        return default_classification;
     }
 
-    // Use vfs_getxattr from <linux/xattr.h>.
-    // The name must be the fully qualified name, e.g., "security.compsec"
-    val_len = vfs_getxattr(dentry, COMPSEC_XATTR_FULL_NAME, &stored_class, sizeof(stored_class));
-    printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_file_classification: Got %d bytes for %s from '%s'.\n", val_len, COMPSEC_XATTR_FULL_NAME, dentry->d_name.name);
-    if (val_len == sizeof(unsigned int)) {
-        classification = stored_class;
-        if (classification > COMPSEC_TOP_SECRET) {
-            printk(KERN_WARNING COMPSEC_LOG_PREFIX "File '%s' has invalid classification value %u in xattr. Treating as Unclassified.\n",
-                   dentry->d_name.name, classification);
-            classification = COMPSEC_UNCLASSIFIED;
+    // MODIFICATION HERE: Use COMPSEC_XATTR instead of "security.compsec"
+    rc = vfs_getxattr(dentry, COMPSEC_XATTR, &classification_val, sizeof(classification_val));
+
+    if (rc == sizeof(classification_val)) {
+        if (classification_val <= COMPSEC_CLASS_MAX) {
+            return classification_val;
+        } else {
+            return default_classification;
         }
-    } else if (val_len > 0) { // Attribute exists but wrong size
-        printk(KERN_WARNING COMPSEC_LOG_PREFIX "File '%s' has incorrectly sized xattr '%s' (size %d, expected %zu). Treating as Unclassified.\n",
-               dentry->d_name.name, COMPSEC_XATTR_FULL_NAME, val_len, sizeof(unsigned int));
-        classification = COMPSEC_UNCLASSIFIED;
+    } else {
+        return default_classification;
     }
-    // If val_len is 0 (empty attribute) or < 0 (error, e.g., -ENODATA if not found),
-    // it remains COMPSEC_UNCLASSIFIED as initialized.
-
-    return classification;
 }
-
 
 static int compsec_set_mnt_opts(struct super_block *sb,
-                struct security_mnt_opts *opts)
+				struct security_mnt_opts *opts)
 {
   return 0;
 }
 
 static void compsec_sb_clone_mnt_opts(const struct super_block *oldsb,
-                      struct super_block *newsb)
+				      struct super_block *newsb)
 {
 }
 
 static int compsec_parse_opts_str(char *options,
-                  struct security_mnt_opts *opts)
+				  struct security_mnt_opts *opts)
 {
   return 0;
 }
@@ -215,7 +163,7 @@ static int compsec_sb_show_options(struct seq_file *m, struct super_block *sb)
 /* Hook functions begin here. */
 
 static int compsec_ptrace_access_check(struct task_struct *child,
-                       unsigned int mode)
+				       unsigned int mode)
 {
   return 0;
 }
@@ -226,15 +174,15 @@ static int compsec_ptrace_traceme(struct task_struct *parent)
 }
 
 static int compsec_capget(struct task_struct *target, kernel_cap_t *effective,
-              kernel_cap_t *inheritable, kernel_cap_t *permitted)
+			  kernel_cap_t *inheritable, kernel_cap_t *permitted)
 {
   return 0;
 }
 
 static int compsec_capset(struct cred *new, const struct cred *old,
-              const kernel_cap_t *effective,
-              const kernel_cap_t *inheritable,
-              const kernel_cap_t *permitted)
+			  const kernel_cap_t *effective,
+			  const kernel_cap_t *inheritable,
+			  const kernel_cap_t *permitted)
 {
   return 0;
 }
@@ -250,7 +198,7 @@ static int compsec_capset(struct cred *new, const struct cred *old,
  */
 
 static int compsec_capable(struct task_struct *tsk, const struct cred *cred,
-               struct user_namespace *ns, int cap, int audit)
+			   struct user_namespace *ns, int cap, int audit)
 {
   return 0;
 }
@@ -284,51 +232,45 @@ static int compsec_vm_enough_memory(struct mm_struct *mm, long pages)
 }
 
 /* binprm security operations */
-//TODO: modified
-//TODO: modified
+
 static int compsec_bprm_set_creds(struct linux_binprm *bprm)
+
 {
-    unsigned int executable_class;
-    unsigned int *p_process_class_ptr;
-    // unsigned int old_process_class = COMPSEC_UNCLASSIFIED; // Not strictly needed if secureexec is removed
+    unsigned int *process_sec_field;
+    unsigned int exe_classification;
+    struct dentry *exe_dentry;
 
-    // Get current process's old classification for secureexec check
-    // if (bprm->cred && bprm->cred->security) { // Not strictly needed if secureexec is removed
-    //     old_process_class = *(unsigned int *)bprm->cred->security;
-    // }
-
-    if (!bprm || !bprm->file || !bprm->file->f_path.dentry) {
-        printk(KERN_WARNING COMPSEC_LOG_PREFIX "bprm_set_creds: Invalid bprm or file dentry. Process classification may not be updated correctly.\n");
-        if (bprm->cred && !bprm->cred->security) {
-             p_process_class_ptr = kzalloc(sizeof(unsigned int), GFP_KERNEL);
-             if (!p_process_class_ptr) return -ENOMEM;
-             *p_process_class_ptr = COMPSEC_UNCLASSIFIED;
-             bprm->cred->security = p_process_class_ptr;
-        }
-        return 0;
+    // Basic validation of bprm and its critical members.
+    if (!bprm || !bprm->file || !bprm->file->f_path.dentry || !bprm->cred) {
+         WARN_ON_ONCE(1); // Should not happen if kernel calls this correctly.
+         // Allowing exec to proceed without setting classification might be a security risk,
+         // but returning an error here might also break legitimate execs if this warning triggers.
+         // For now, let it proceed; the process will have its inherited classification.
+         // A stricter approach might be 'return -EINVAL;' or similar.
+         return 0;
     }
 
-    executable_class = get_file_classification(bprm->file->f_path.dentry);
-    printk(KERN_INFO COMPSEC_LOG_PREFIX "setcreds: PID %d (%s) CLASSIFICATION %u\n",
-           task_pid_nr(current), current->comm, executable_class);
-    if (!bprm->cred->security) {
-        p_process_class_ptr = kzalloc(sizeof(unsigned int), GFP_KERNEL);
-        if (!p_process_class_ptr) {
-            return -ENOMEM;
-        }
-        bprm->cred->security = p_process_class_ptr;
-    } else {
-        p_process_class_ptr = (unsigned int *)bprm->cred->security;
+    exe_dentry = bprm->file->f_path.dentry;
+
+    // Get the executable's classification using our helper.
+    // The helper handles defaulting to COMPSEC_CLASS_UNCLASSIFIED if xattr is missing/invalid.
+    exe_classification = get_file_classification_from_dentry(exe_dentry);
+
+    // Get the pointer to where the process's classification is stored.
+    process_sec_field = get_process_security_field(bprm->cred);
+
+    if (!process_sec_field) {
+        // This implies bprm->cred->security was not allocated by compsec_cred_prepare.
+        // This is a critical error in our LSM's state management.
+        // Deny execution to prevent running with an undefined classification.
+        // (Logging is restricted by project constraints).
+        return -EACCES; // Or -ENOMEM, or another suitable error.
     }
 
-    *p_process_class_ptr = executable_class;
+    // Set the process's new classification to that of the executable.
+    *process_sec_field = exe_classification;
 
-    // The line 'bprm->secureexec = 1;' has been removed as it's not available in this kernel version.
-    // The core task of setting the process classification in cred->security is complete.
-    // Your skeleton also provides a compsec_bprm_secureexec hook if any explicit
-    // secure execution logic specific to your LSM was needed (it's currently a stub).
-
-    return 0;
+    return 0; // Success
 }
 
 static int compsec_bprm_check_security(struct linux_binprm *bprm)
@@ -397,10 +339,10 @@ static int compsec_sb_statfs(struct dentry *dentry)
 }
 
 static int compsec_mount(char *dev_name,
-             struct path *path,
-             char *type,
-             unsigned long flags,
-             void *data)
+			 struct path *path,
+			 char *type,
+			 unsigned long flags,
+			 void *data)
 {
   return 0;
 }
@@ -411,15 +353,14 @@ static int compsec_umount(struct vfsmount *mnt, int flags)
 }
 
 /* inode security operations */
-//TODO: modified
+
 static int compsec_inode_alloc_security(struct inode *inode)
 {
-    inode->i_security = kzalloc(sizeof(struct file_accesses), GFP_KERNEL);
-    if (!inode->i_security) {
-        printk(KERN_DEBUG COMPSEC_LOG_PREFIX "kzalloc failed for inode->i_security in compsec_inode_alloc_security for inode %lu\n", inode->i_ino);
-        return -ENOMEM; // Standard kernel error return
-    }
-    return 0; // Standard kernel success return
+  inode->i_security = kzalloc(sizeof(struct file_accesses),GFP_KERNEL);
+  if ( !inode->i_security ) {
+    printk(KERN_DEBUG "compsec: kzalloc failed \n");
+  }
+  return !inode->i_security;
 }
 
 static void compsec_inode_free_security(struct inode *inode)
@@ -431,8 +372,8 @@ static void compsec_inode_free_security(struct inode *inode)
 }
 
 static int compsec_inode_init_security(struct inode *inode, struct inode *dir,
-                       const struct qstr *qstr, char **name,
-                       void **value, size_t *len)
+				       const struct qstr *qstr, char **name,
+				       void **value, size_t *len)
 {
   return 0;
 }
@@ -473,7 +414,7 @@ static int compsec_inode_mknod(struct inode *dir, struct dentry *dentry, int mod
 }
 
 static int compsec_inode_rename(struct inode *old_inode, struct dentry *old_dentry,
-                struct inode *new_inode, struct dentry *new_dentry)
+				struct inode *new_inode, struct dentry *new_dentry)
 {
   return 0;
 }
@@ -488,86 +429,9 @@ static int compsec_inode_follow_link(struct dentry *dentry, struct nameidata *na
   return 0;
 }
 
-//TODO: modified
 static int compsec_inode_permission(struct inode *inode, int mask)
 {
-    // const struct cred *cred = current_cred();
-    unsigned int proc_class;
-    unsigned int file_class;
-    struct dentry *dentry; // Needed to get xattr for file_class
-    char *op_type_str = "unknown_op"; // For logging
-    int ret = 0; // Default to allow, deny explicitly
-
-    // PID 1 (init process) exception: allow all operations
-    if (task_pid_nr(current) == 1) {
-        return 0; // Allow init process all access
-    }
-    printk(KERN_DEBUG COMPSEC_LOG_PREFIX "inode_permission: checking inode %lu (PID %d)\n", inode->i_ino, task_pid_nr(current));
-    // Get process classification
-    proc_class = get_process_classification(current);
-
-    // Get file classification
-    // We need a dentry to get xattrs. inode_permission only gives inode.
-    // Use d_find_alias to get a dentry. Must call dput() on it when done.
-    dentry = d_find_alias(inode);
-    if (!dentry) {
-        // If no dentry (e.g., unlinked file), cannot get xattr.
-        // Treat as Unclassified as per "empty classification field is Unclassified".
-        printk(KERN_DEBUG COMPSEC_LOG_PREFIX "inode_permission: Could not find dentry for inode %lu, assuming Unclassified file class.\n", inode->i_ino);
-        file_class = COMPSEC_UNCLASSIFIED;
-    } else {
-        file_class = get_file_classification(dentry);
-        // We need the dentry->d_name.name for logging if access is denied.
-        // The dput() will be called after potential logging.
-    }
-
-    // Bell-LaPadula adapted:
-    // Process of class 'proc_class', File of class 'file_class'
-    // Read: proc_class >= file_class ("no read up")
-    // Write: file_class >= proc_class ("no write down" - process writes to same or higher level)
-
-    if (mask & (MAY_READ | MAY_EXEC)) { // Read or Execute attempt
-        op_type_str = (mask & MAY_EXEC) ? "execute" : "read";
-        if (proc_class < file_class) { // Process class is lower than file class
-            ret = -EACCES; // Deny: "no read up"
-        }
-    }
-
-    // Check write separately.
-    if (!ret && (mask & MAY_WRITE)) { // If not already denied by read, check write
-        op_type_str = "write";
-        if (proc_class > file_class) { // Process class is higher than file class
-            ret = -EACCES; // Deny: "no write down"
-        }
-    }
-
-    // Append is a form of write.
-    if (!ret && (mask & MAY_APPEND)) {
-        op_type_str = "append";
-        if (proc_class > file_class) { // Process class is higher than file class
-            ret = -EACCES; // Deny: "no write down"
-        }
-    }
-
-    if (ret == -EACCES) {
-        // Log denied access attempts
-        // Use dentry->d_name.name if dentry is valid, otherwise inode number
-        if (dentry) {
-             printk(KERN_INFO COMPSEC_LOG_PREFIX "PID %d (%s, class %u) DENIED %s on file %s (inode %lu, class %u)\n",
-                   task_pid_nr(current), current->comm, proc_class,
-                   op_type_str, dentry->d_name.name, inode->i_ino, file_class);
-        } else {
-             printk(KERN_INFO COMPSEC_LOG_PREFIX "PID %d (%s, class %u) DENIED %s on file (inode %lu, class %u)\n",
-                   task_pid_nr(current), current->comm, proc_class,
-                   op_type_str, inode->i_ino, file_class);
-        }
-    }
-
-    if (dentry) {
-        dput(dentry); // Release the dentry reference
-    }
-
-    return ret; // 0 for allow, -EACCES for deny
+  return 0;
 }
 
 static int compsec_inode_setattr(struct dentry *dentry, struct iattr *iattr)
@@ -581,65 +445,22 @@ static int compsec_inode_getattr(struct vfsmount *mnt, struct dentry *dentry)
 }
 
 
-//TODO: modified
+
 static int compsec_inode_setxattr(struct dentry *dentry, const char *name,
-                  const void *value, size_t size, int flags)
+				  const void *value, size_t size, int flags)
 {
-  if (strcmp(name, COMPSEC_XATTR_FULL_NAME) == 0) {
-        // Policy: Only privileged users (e.g., with CAP_SYS_ADMIN)
-        // should be able to set this security-critical attribute.
-        if (!capable(CAP_SYS_ADMIN)) {
-            printk(KERN_INFO COMPSEC_LOG_PREFIX "PID %d (%s) DENIED setxattr %s on %s, requires CAP_SYS_ADMIN\n",
-                   task_pid_nr(current), current->comm, name, dentry->d_name.name);
-            return -EPERM;
-        }
-
-        // Validate the size of the value being set. Must be an unsigned int.
-        if (size != sizeof(unsigned int)) {
-            printk(KERN_WARNING COMPSEC_LOG_PREFIX "Invalid size %zu for xattr %s on %s, expected %zu\n",
-                   size, name, dentry->d_name.name, sizeof(unsigned int));
-            return -EINVAL;
-        }
-
-        // Validate the classification value itself.
-        if (value) {
-            unsigned int new_class = *(const unsigned int *)value; // Use const void* for value
-            if (new_class > COMPSEC_TOP_SECRET) {
-                printk(KERN_WARNING COMPSEC_LOG_PREFIX "Invalid classification value %u for xattr %s on %s. Max is %u.\n",
-                       new_class, name, dentry->d_name.name, COMPSEC_TOP_SECRET);
-                return -EINVAL;
-            }
-        } else { // value is NULL, this shouldn't happen if size is correct
-            printk(KERN_WARNING COMPSEC_LOG_PREFIX "NULL value for xattr %s on %s with size %zu.\n",
-                   name, dentry->d_name.name, size);
-            return -EINVAL;
-        }
-        // If all checks pass, allow setting the xattr.
-        // The VFS will perform the actual setxattr operation if this hook returns 0.
-        return 0;
-    }
-    // For any other xattr, we don't intervene.
-    return 0;
+  return 0;
 }
 
 static void compsec_inode_post_setxattr(struct dentry *dentry, const char *name,
-                    const void *value, size_t size,
-                    int flags)
+					const void *value, size_t size,
+					int flags)
 {
-
 }
 
-//TODO: modified
 static int compsec_inode_getxattr(struct dentry *dentry, const char *name)
 {
-  if (strcmp(name, COMPSEC_XATTR_FULL_NAME) == 0) {
-        // Allow reading of our specific classification xattr.
-        // No specific capability check is usually enforced by LSMs for merely reading xattrs
-        // beyond the file's standard read permissions, which are checked by VFS.
-        return 0; // Allow
-    }
-    // For any other xattr, we don't have an opinion, so allow default processing.
-    return 0;
+  return 0;
 }
 
 static int compsec_inode_listxattr(struct dentry *dentry)
@@ -661,26 +482,19 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 {
 	struct dentry *d;
 	int len, ret;
-  // int tmp;
-	unsigned int *data;
+	void *data;
 
 	if (!inode || !name || !buffer)
-		return 0;
-  // printk(KERN_DEBUG COMPSEC_LOG_PREFIX "compsec_inode_getsecurity: inode %lu name %s\n", inode->i_ino, name);
-	if (strncmp(name, "compsec", 7) != 0)
-		return 0;
+		return -EINVAL;
+
+	if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0)
+		return -EOPNOTSUPP;
+
 	d = d_find_alias((struct inode *)inode);
 	if (!d)
-		return 0;
-  if (task_pid_nr(current) == 1) {
-      return 0; // Allow init process all access
-  }  
-  // if (strncmp(d->d_name.name, "file", 4) != 0 || strncmp(d->d_name.name, "bash", 4) != 0) {
-  //   return 0;
-  // }
-	len = inode->i_op->getxattr(d, "security.compsec", NULL, 0);
-  // len = 4;
-  // ret = 4;
+		return -ENOENT;
+
+	len = vfs_getxattr(d, name, NULL, 0);
 	if (len < 0) {
 		ret = len;
 		goto out_dput;
@@ -693,17 +507,11 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 
 	data = kzalloc(len, GFP_KERNEL);
 	if (!data) {
-		ret = 0;
+		ret = -ENOMEM;
 		goto out_dput;
 	}
 
-	// ret = vfs_getxattr(d, "compsec", data, len); //TODO: modified", data, len);
-  // tmp = 2;
-  // *data = tmp;
-  ret = inode->i_op->getxattr(d, "security.compsec", data, len);
-
-
-  // printk("compsec_inode_getsecurity: vfs_getxattr returned %d\n", ret);
+	ret = vfs_getxattr(d, name, data, len);
 	if (ret < 0) {
 		kfree(data);
 		goto out_dput;
@@ -718,7 +526,7 @@ out_dput:
 }
 
 static int compsec_inode_setsecurity(struct inode *inode, const char *name,
-                     const void *value, size_t size, int flags)
+				     const void *value, size_t size, int flags)
 {
   return 0;
 }
@@ -735,15 +543,93 @@ static void compsec_inode_getsecid(const struct inode *inode, u32 *secid)
 /* file security operations */
 
 
-//TODO: modified
+
 static int compsec_file_permission(struct file *file, int mask)
 {
-    struct inode *inode = file->f_path.dentry->d_inode;
+    struct inode *inode;
+    struct dentry *dentry;
+    const unsigned int *process_sec_field_ptr;
+    unsigned int process_classification;
+    unsigned int file_classification;
+    const char *op_type_str = "access"; // Default operation type string
 
-    if (inode->i_rdev)
-        return 0; // Not enforcing on char/block devices
+    // 1. Exemption for the init process (PID 1)
+    // 'current' is a macro pointing to the current task_struct.
+    // 'tgid' is the Thread Group ID, which is the Process ID for the main thread.
+    if (current->tgid == 1) {
+        return 0; // Grant access unconditionally
+    }
 
-    return 0; // No enforcement logic in this hook
+    // 2. Basic NULL pointer checks for 'file' and its 'dentry'.
+    // These are critical for preventing kernel panics if invalid data is passed,
+    // though in normal kernel operation, 'file' and 'file->f_path.dentry'
+    // should be valid when this hook is called.
+    if (!file || !file->f_path.dentry) {
+        WARN_ON_ONCE(1); // This should ideally never happen.
+        return -EINVAL;  // Invalid argument
+    }
+    dentry = file->f_path.dentry;
+    inode = dentry->d_inode; // Get the inode from the dentry.
+    if (!inode) {
+        WARN_ON_ONCE(1); // Dentry without an inode is also highly unusual here.
+        return -EINVAL;  // Invalid argument
+    }
+
+    // 3. Get the current process's classification.
+    // 'current_cred()' gets the credentials of the currently running process.
+    process_sec_field_ptr = get_process_security_field(current_cred());
+
+    // If process_sec_field_ptr is NULL, our LSM couldn't get the process's
+    // security data (e.g., cred_alloc_blank/prepare failed, or current_cred() was problematic).
+    // This is an internal error state for our LSM. Deny access.
+    if (!process_sec_field_ptr) {
+        // Logging this internal failure might be useful for debugging, but
+        // project constraints restrict printk usage to access rejections.
+        return -EACCES; // Access denied due to missing process security info
+    }
+    process_classification = *process_sec_field_ptr;
+
+    // 4. Get the file's classification using our helper function.
+    // The helper handles defaulting to COMPSEC_CLASS_UNCLASSIFIED if xattr is
+    // missing or invalid, and uses COMPSEC_CLASS_MAX for validation.
+    file_classification = get_file_classification_from_dentry(dentry);
+
+    // 5. Enforce Bell-LaPadula "Read Down" rule
+    // Check if the requested operation includes reading.
+    if (mask & MAY_READ) {
+        op_type_str = "read"; // For logging
+        // Policy: Process can read if its classification is >= file's classification.
+        // "תהליך ... יוכל לקרוא מקבצים שסיווגם C ומטה" (File Class <= Process Class)
+        // Therefore, deny if process_classification < file_classification.
+        if (process_classification < file_classification) {
+            printk(KERN_INFO "compsec: PID %d (%s) classification %u REJECTED %s from file (inode %lu) classification %u\n",
+                   current->tgid, current->comm, process_classification,
+                   op_type_str, inode->i_ino, file_classification);
+            return -EACCES; // Access denied
+        }
+    }
+
+    // 6. Enforce Bell-LaPadula "Write Up" rule
+    // Check if the requested operation includes writing.
+    // Note: MAY_APPEND implies writing. You might need to handle it explicitly
+    // if your policy for APPEND differs, but for simple BLP, it's a form of write.
+    if (mask & (MAY_WRITE | MAY_APPEND)) { // Consider MAY_APPEND as a write operation
+        op_type_str = (mask & MAY_APPEND) ? "append" : "write"; // For logging
+        // Policy: Process can write if its classification is <= file's classification.
+        // Therefore, deny if process_classification > file_classification.
+        if (process_classification > file_classification) {
+            printk(KERN_INFO "compsec: PID %d (%s) classification %u REJECTED %s from file (inode %lu) classification %u\n",
+                   current->tgid, current->comm, process_classification,
+                   op_type_str, inode->i_ino, file_classification);
+            return -EACCES; // Access denied
+        }
+    }
+
+    // 7. If no rules were violated, grant access.
+    // Other masks like MAY_EXEC are not explicitly handled by these BLP rules,
+    // so access for them would be implicitly allowed unless other checks deny.
+    // For this assignment, focusing on read/write is key.
+    return 0; // Access permitted
 }
 
 static int compsec_file_alloc_security(struct file *file)
@@ -756,22 +642,22 @@ static void compsec_file_free_security(struct file *file)
 }
 
 static int compsec_file_ioctl(struct file *file, unsigned int cmd,
-                  unsigned long arg)
+			      unsigned long arg)
 {
   return 0;
 }
 
 
 static int compsec_file_mmap(struct file *file, unsigned long reqprot,
-                 unsigned long prot, unsigned long flags,
-                 unsigned long addr, unsigned long addr_only)
+			     unsigned long prot, unsigned long flags,
+			     unsigned long addr, unsigned long addr_only)
 {
   return 0;
 }
 
 static int compsec_file_mprotect(struct vm_area_struct *vma,
-                 unsigned long reqprot,
-                 unsigned long prot)
+				 unsigned long reqprot,
+				 unsigned long prot)
 {
   return 0;
 }
@@ -782,7 +668,7 @@ static int compsec_file_lock(struct file *file, unsigned int cmd)
 }
 
 static int compsec_file_fcntl(struct file *file, unsigned int cmd,
-                  unsigned long arg)
+			      unsigned long arg)
 {
   return 0;
 }
@@ -793,7 +679,7 @@ static int compsec_file_set_fowner(struct file *file)
 }
 
 static int compsec_file_send_sigiotask(struct task_struct *tsk,
-                       struct fown_struct *fown, int signum)
+				       struct fown_struct *fown, int signum)
 {
   return 0;
 }
@@ -818,53 +704,73 @@ static int compsec_task_create(unsigned long clone_flags)
 /*
  * allocate the SELinux part of blank credentials
  */
-//TODO: modified
 static int compsec_cred_alloc_blank(struct cred *cred, gfp_t gfp)
 {
-    unsigned int *p_class; // Pointer to our classification data
-    p_class = kzalloc(sizeof(unsigned int), gfp);
-    if (!p_class) {
-        return -ENOMEM;
+    unsigned int *sec_field;
+
+    sec_field = kmalloc(sizeof(unsigned int), gfp);
+    if (!sec_field) {
+        return -ENOMEM; // Out of memory
     }
-    *p_class = COMPSEC_UNCLASSIFIED; // Init process starts as Unclassified by default
-    cred->security = p_class; // Attach our security data to the cred struct
-    return 0;
+
+    // Initialize to the default classification using the macro.
+    *sec_field = COMPSEC_CLASS_UNCLASSIFIED;
+    cred->security = sec_field;
+
+    return 0; // Success
 }
 
 /*
  * detach and free the LSM part of a set of credentials
  */
-//TODO: modified
-static void compsec_cred_free(struct cred *cred) {
-    if (cred->security) {
-        kfree(cred->security);
-        cred->security = NULL; // Good practice
+static void compsec_cred_free(struct cred *cred)
+{
+    unsigned int *sec_data; // Declare a pointer to hold our security data
+    // Retrieve the pointer from cred->security.
+    // This pointer was set in compsec_cred_alloc_blank or compsec_cred_prepare.
+    sec_data = (unsigned int *)cred->security;
+
+    // Check if the pointer is not NULL before attempting to free it.
+    // This is important because cred->security might be NULL if, for example,
+    // the memory allocation failed in the earlier hooks.
+    // kfree() itself can handle a NULL pointer (it will do nothing),
+    // but the explicit check is good practice and makes the intent clear.
+    if (sec_data != NULL) {
+        kfree(sec_data);         // Free the allocated memory.
+        cred->security = NULL;   // Set cred->security to NULL to avoid a dangling pointer.
     }
 }
 
 /*
  * prepare a new set of credentials for modification
  */
-//TODO: modified
-static int compsec_cred_prepare(struct cred *new, const struct cred *old,
-                gfp_t gfp)
+static int compsec_cred_prepare(struct cred *new, const struct cred *old, gfp_t gfp)
 {
-    unsigned int *p_new_class_ptr;
-    unsigned int old_class_val = COMPSEC_UNCLASSIFIED; // Default if old_cred has no security field
+    unsigned int *new_sec_field;
+    const unsigned int *old_sec_field_ptr;
 
-    // Inherit classification from the parent process (old_cred)
-    if (old && old->security) {
-        old_class_val = *(unsigned int *)old->security;
-    }
-    // If old_cred is NULL or old_cred->security is NULL, new process defaults to UNCLASSIFIED
+    // Get the security field from the old credentials using our helper.
+    old_sec_field_ptr = get_process_security_field(old);
 
-    p_new_class_ptr = kzalloc(sizeof(unsigned int), gfp);
-    if (!p_new_class_ptr) {
+    new_sec_field = kmalloc(sizeof(unsigned int), gfp);
+    if (!new_sec_field) {
         return -ENOMEM;
     }
-    *p_new_class_ptr = old_class_val; // Set child's classification
-    new->security = p_new_class_ptr;
-    return 0;
+
+    if (old_sec_field_ptr) {
+        // Parent had a security field, inherit its classification value.
+        *new_sec_field = *old_sec_field_ptr;
+    } else {
+        // This case implies old was NULL (handled by get_process_security_field returning NULL)
+        // or old_cred->security was NULL (e.g., if compsec_cred_alloc_blank failed for init_task).
+        // For robustness, set a default classification using the macro.
+        // A WARN_ON_ONCE(old_cred && !old_sec_field_ptr) could be added here if old_cred
+        // was expected to always have a security field after alloc_blank.
+        *new_sec_field = COMPSEC_CLASS_UNCLASSIFIED;
+    }
+
+    new->security = new_sec_field;
+    return 0; // Success
 }
 
 /*
@@ -932,7 +838,7 @@ static int compsec_task_getioprio(struct task_struct *p)
 }
 
 static int compsec_task_setrlimit(struct task_struct *p, unsigned int resource,
-                  struct rlimit *new_rlim)
+				  struct rlimit *new_rlim)
 {
 
   return 0;
@@ -954,7 +860,7 @@ static int compsec_task_movememory(struct task_struct *p)
 }
 
 static int compsec_task_kill(struct task_struct *p, struct siginfo *info,
-                 int sig, u32 secid)
+			     int sig, u32 secid)
 {
   return 0;
 }
@@ -965,7 +871,7 @@ static int compsec_task_wait(struct task_struct *p)
 }
 
 static void compsec_task_to_inode(struct task_struct *p,
-                  struct inode *inode)
+				  struct inode *inode)
 {
 }
 
@@ -1008,13 +914,13 @@ static void compsec_task_to_inode(struct task_struct *p,
 
 
 static int compsec_socket_create(int family, int type,
-                 int protocol, int kern)
+				 int protocol, int kern)
 {
   return 0;
 }
 
 static int compsec_socket_post_create(struct socket *sock, int family,
-                      int type, int protocol, int kern)
+				      int type, int protocol, int kern)
 {
   return 0;
 }
@@ -1044,13 +950,13 @@ static int compsec_socket_accept(struct socket *sock, struct socket *newsock)
 }
 
 static int compsec_socket_sendmsg(struct socket *sock, struct msghdr *msg,
-                  int size)
+				  int size)
 {
   return 0;
 }
 
 static int compsec_socket_recvmsg(struct socket *sock, struct msghdr *msg,
-                  int size, int flags)
+				  int size, int flags)
 {
   return 0;
 }
@@ -1071,7 +977,7 @@ static int compsec_socket_setsockopt(struct socket *sock, int level, int optname
 }
 
 static int compsec_socket_getsockopt(struct socket *sock, int level,
-                     int optname)
+				     int optname)
 {
   return 0;
 }
@@ -1082,14 +988,14 @@ static int compsec_socket_shutdown(struct socket *sock, int how)
 }
 
 static int compsec_socket_unix_stream_connect(struct sock *sock,
-                          struct sock *other,
-                          struct sock *newsk)
+					      struct sock *other,
+					      struct sock *newsk)
 {
   return 0;
 }
 
 static int compsec_socket_unix_may_send(struct socket *sock,
-                    struct socket *other)
+					struct socket *other)
 {
   return 0;
 }
@@ -1102,7 +1008,7 @@ static int compsec_socket_sock_rcv_skb(struct sock *sk, struct sk_buff *skb)
 }
 
 static int compsec_socket_getpeersec_stream(struct socket *sock, char __user *optval,
-                        int __user *optlen, unsigned len)
+					    int __user *optlen, unsigned len)
 {
   return 0;
 }
@@ -1134,13 +1040,13 @@ static void compsec_sock_graft(struct sock *sk, struct socket *parent)
 }
 
 static int compsec_inet_conn_request(struct sock *sk, struct sk_buff *skb,
-                     struct request_sock *req)
+				     struct request_sock *req)
 {
   return 0;
 }
 
 static void compsec_inet_csk_clone(struct sock *newsk,
-                   const struct request_sock *req)
+				   const struct request_sock *req)
 {
 }
 
@@ -1162,7 +1068,7 @@ static void compsec_secmark_refcount_dec(void)
 }
 
 static void compsec_req_classify_flow(const struct request_sock *req,
-                      struct flowi *fl)
+				      struct flowi *fl)
 {
 }
 
@@ -1232,8 +1138,8 @@ static int compsec_msg_queue_msgsnd(struct msg_queue *msq, struct msg_msg *msg, 
 }
 
 static int compsec_msg_queue_msgrcv(struct msg_queue *msq, struct msg_msg *msg,
-                    struct task_struct *target,
-                    long type, int mode)
+				    struct task_struct *target,
+				    long type, int mode)
 {
   return 0;
 }
@@ -1260,7 +1166,7 @@ static int compsec_shm_shmctl(struct shmid_kernel *shp, int cmd)
 }
 
 static int compsec_shm_shmat(struct shmid_kernel *shp,
-                 char __user *shmaddr, int shmflg)
+			     char __user *shmaddr, int shmflg)
 {
   return 0;
 }
@@ -1287,7 +1193,7 @@ static int compsec_sem_semctl(struct sem_array *sma, int cmd)
 }
 
 static int compsec_sem_semop(struct sem_array *sma,
-                 struct sembuf *sops, unsigned nsops, int alter)
+			     struct sembuf *sops, unsigned nsops, int alter)
 {
   return 0;
 }
@@ -1306,13 +1212,13 @@ static void compsec_d_instantiate(struct dentry *dentry, struct inode *inode)
 }
 
 static int compsec_getprocattr(struct task_struct *p,
-                   char *name, char **value)
+			       char *name, char **value)
 {
   return 0;
 }
 
 static int compsec_setprocattr(struct task_struct *p,
-                   char *name, void *value, size_t size)
+			       char *name, void *value, size_t size)
 {
   return 0;
 }
@@ -1354,7 +1260,7 @@ static int compsec_inode_getsecctx(struct inode *inode, void **ctx, u32 *ctxlen)
 #ifdef CONFIG_KEYS
 
 static int compsec_key_alloc(struct key *k, const struct cred *cred,
-                 unsigned long flags)
+			     unsigned long flags)
 {
   return 0;
 }
@@ -1364,8 +1270,8 @@ static void compsec_key_free(struct key *k)
 }
 
 static int compsec_key_permission(key_ref_t key_ref,
-                  const struct cred *cred,
-                  key_perm_t perm)
+				  const struct cred *cred,
+				  key_perm_t perm)
 {
   return 0;
 }
@@ -1557,30 +1463,23 @@ static struct security_operations compsec_ops = {
 
 };
 
-//TODO: modified
 static __init int compsec_init(void)
 {
-  // Check if the module should be enabled (e.g., via boot parameter security=compsec)
-  // The name used in security_module_enable should match compsec_ops.name ("compsec")
   if (!security_module_enable(&compsec_ops)) {
-    printk(KERN_INFO COMPSEC_LOG_PREFIX "LSM disabled at boot.\n"); // Use defined prefix
-    return 0; // Module not enabled
+    printk("compsec: disabled at boot.\n");
+    return 0;
   }
 
-  // Register the security operations with the kernel
-  if (register_security(&compsec_ops)) {
-    printk(KERN_ERR COMPSEC_LOG_PREFIX "Unable to register with kernel security module.\n");
-    // panic() is appropriate if registration fails, as system security is compromised.
-    panic(COMPSEC_LOG_PREFIX "Failed to register security module.");
-  }
+  if (register_security(&compsec_ops))
+    panic("compsec: Unable to register compsec with kernel.\n");
+  else
+    printk("compsec: registered with the kernel\n");
 
-  // Required success message for the exercise
-  printk(KERN_INFO COMPSEC_LOG_PREFIX "Registered with the kernel security module.\n");
   return 0;
 }
 
 static void __exit compsec_exit (void)
-{	
+{
   return;
 }
 
@@ -1589,9 +1488,6 @@ static void __exit compsec_exit (void)
 module_init (compsec_init);
 module_exit (compsec_exit);
 
-//TODO: modified
-MODULE_DESCRIPTION("compsec");
-MODULE_LICENSE("GPL");
-//TODO: modified
+/* MODULE_DESCRIPTION("compsec");
+   MODULE_LICENSE("GPL"); */
 #endif /* CONFIG_SECURITY_compsec */
-
