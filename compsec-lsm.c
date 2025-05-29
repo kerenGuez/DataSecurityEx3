@@ -672,7 +672,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 	d = d_find_alias((struct inode *)inode);
 	if (!d)
 		return 0;
-  if (strncmp(d->d_name.name, "file", 4) != 0) {
+  if (strncmp(d->d_name.name, "file", 4) != 0 || strncmp(d->d_name.name, "bash", 4) != 0) {
     return 0;
   }
 	len = inode->i_op->getxattr(d, "security.compsec", NULL, 0);
