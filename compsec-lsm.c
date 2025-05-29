@@ -665,7 +665,6 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 
 	if (!inode || !name || !buffer)
 		return 0;
-  printk(" compsec_inode_getsecurity %s \n ", name);
 	if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0)
 		return 0;
 
@@ -673,7 +672,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 	if (!d)
 		return 0;
 
-	len = vfs_getxattr(d, COMPSEC_XATTR_FULL_NAME, NULL, 0);
+	len = vfs_getxattr(d, name, NULL, 0);
 	if (len < 0) {
 		ret = len;
 		goto out_dput;
@@ -690,7 +689,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 		goto out_dput;
 	}
 
-	ret = vfs_getxattr(d, COMPSEC_XATTR_FULL_NAME, data, len);
+	ret = vfs_getxattr(d, name, data, len);
 
 	if (ret < 0) {
 		kfree(data);
