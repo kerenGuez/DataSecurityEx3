@@ -659,7 +659,49 @@ static int compsec_inode_removexattr(struct dentry *dentry, const char *name)
  */
 static int compsec_inode_getsecurity(const struct inode *inode, const char *name, void **buffer, bool alloc)
 {
-  return 0;
+	struct dentry *d;
+	int len, ret;
+	void *data;
+
+	if (!inode || !name || !buffer)
+		return -EINVAL;
+
+	if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0)
+		return -EOPNOTSUPP;
+
+	d = d_find_alias((struct inode *)inode);
+	if (!d)
+		return -ENOENT;
+
+	len = vfs_getxattr(d, name, NULL, 0);
+	if (len < 0) {
+		ret = len;
+		goto out_dput;
+	}
+
+	if (!alloc) {
+		ret = len;
+		goto out_dput;
+	}
+
+	data = kzalloc(len, GFP_KERNEL);
+	if (!data) {
+		ret = -ENOMEM;
+		goto out_dput;
+	}
+
+	ret = vfs_getxattr(d, name, data, len);
+	if (ret < 0) {
+		kfree(data);
+		goto out_dput;
+	}
+
+	*buffer = data;
+	ret = len;
+
+out_dput:
+	dput(d);
+	return ret;
 }
 
 static int compsec_inode_setsecurity(struct inode *inode, const char *name,
