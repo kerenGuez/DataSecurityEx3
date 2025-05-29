@@ -169,7 +169,7 @@ static unsigned int get_file_classification(struct dentry *dentry) {
     // Use vfs_getxattr from <linux/xattr.h>.
     // The name must be the fully qualified name, e.g., "security.compsec"
     val_len = vfs_getxattr(dentry, COMPSEC_XATTR_FULL_NAME, &stored_class, sizeof(stored_class));
-
+    printk(KERN_DEBUG COMPSEC_LOG_PREFIX "get_file_classification: Got %d bytes for %s from '%s'.\n", val_len, COMPSEC_XATTR_FULL_NAME, dentry->d_name.name);
     if (val_len == sizeof(unsigned int)) {
         classification = stored_class;
         if (classification > COMPSEC_TOP_SECRET) {
