@@ -661,7 +661,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 {
 	struct dentry *d;
 	int len, ret;
-	unsinged int *data;
+	unsigned int *data;
 
 	if (!inode || !name || !buffer)
 		return 0;
