@@ -665,7 +665,7 @@ static int compsec_inode_getsecurity(const struct inode *inode, const char *name
 
 	if (!inode || !name || !buffer)
 		return 0;
-
+  printk(" compsec_inode_getsecurity %s \n ", name);
 	if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0)
 		return 0;
 
