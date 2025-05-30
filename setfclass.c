@@ -112,7 +112,7 @@ int main(int argc, char *argv[]) {
             perror("nftw error");
             exit(EXIT_FAILURE);
         }
-    } else if (S_ISREG(st.st_mode) || S_ISCHR(st.st_mode)) { // It's a regular file or not recursive on a dir
+    } else if (S_ISREG(st.st_mode)) { // It's a regular file or not recursive on a dir
         if (S_ISDIR(st.st_mode) &&!recursive) {
             fprintf(stderr, "Warning: %s is a directory. Use -r to set classification recursively.\n", filename);
             // Setting classification on directory itself if needed (not specified, usually files)

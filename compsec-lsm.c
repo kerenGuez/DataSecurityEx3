@@ -575,6 +575,11 @@ static int compsec_file_permission(struct file *file, int mask)
         return -EINVAL;  // Invalid argument
     }
 
+    if (!S_ISREG(inode->i_mode)) {
+    // If it's NOT a regular file, bypass BLP checks for this hook.
+        return 0; // Grant access from compsec's BLP perspective
+    }
+
     // 3. Get the current process's classification.
     // 'current_cred()' gets the credentials of the currently running process.
     process_sec_field_ptr = get_process_security_field(current_cred());
