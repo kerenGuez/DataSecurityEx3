@@ -75,7 +75,7 @@
 
 #ifdef CONFIG_SECURITY_COMPSEC
 
-#define COMPSEC_XATTR   "security.compsec"   /* 4-byte unsigned int on disk   */
+#define COMPSEC_XATTR   "security.compsec"   
 // --- Classification Level Definitions ---
 #define COMPSEC_CLASS_UNCLASSIFIED   0U
 #define COMPSEC_CLASS_CONFIDENTIAL 1U
@@ -95,11 +95,8 @@ struct file_accesses {
 // Helper to get the classification field from cred->security
 static inline unsigned int *get_process_security_field(const struct cred *c) {
     if (!c) {
-        // Log a warning the first time this happens. This helps in debugging
-        // if such an unexpected condition occurs, without crashing the system
-        // immediately within this helper.
-        WARN_ON_ONCE(1); // The '1' means the condition for warning is true (i.e., c was NULL)
-        return NULL;     // Return NULL to the caller.
+        WARN_ON_ONCE(1); 
+        return NULL;     
     }
     return (unsigned int *)c->security;
 }
@@ -123,7 +120,6 @@ static unsigned int get_file_classification_from_dentry(struct dentry *dentry) {
         return default_classification;
     }
 
-    // MODIFICATION HERE: Use COMPSEC_XATTR instead of "security.compsec"
     rc = vfs_getxattr(dentry, COMPSEC_XATTR, &classification_val, sizeof(classification_val));
 
     if (rc == sizeof(classification_val)) {
@@ -240,37 +236,22 @@ static int compsec_bprm_set_creds(struct linux_binprm *bprm)
     unsigned int exe_classification;
     struct dentry *exe_dentry;
 
-    // Basic validation of bprm and its critical members.
     if (!bprm || !bprm->file || !bprm->file->f_path.dentry || !bprm->cred) {
-         WARN_ON_ONCE(1); // Should not happen if kernel calls this correctly.
-         // Allowing exec to proceed without setting classification might be a security risk,
-         // but returning an error here might also break legitimate execs if this warning triggers.
-         // For now, let it proceed; the process will have its inherited classification.
-         // A stricter approach might be 'return -EINVAL;' or similar.
+         WARN_ON_ONCE(1); 
          return 0;
     }
 
     exe_dentry = bprm->file->f_path.dentry;
-
-    // Get the executable's classification using our helper.
-    // The helper handles defaulting to COMPSEC_CLASS_UNCLASSIFIED if xattr is missing/invalid.
     exe_classification = get_file_classification_from_dentry(exe_dentry);
-
-    // Get the pointer to where the process's classification is stored.
     process_sec_field = get_process_security_field(bprm->cred);
 
     if (!process_sec_field) {
-        // This implies bprm->cred->security was not allocated by compsec_cred_prepare.
-        // This is a critical error in our LSM's state management.
-        // Deny execution to prevent running with an undefined classification.
-        // (Logging is restricted by project constraints).
-        return -EACCES; // Or -ENOMEM, or another suitable error.
+        return -EACCES; 
     }
 
-    // Set the process's new classification to that of the executable.
     *process_sec_field = exe_classification;
 
-    return 0; // Success
+    return 0; 
 }
 
 static int compsec_bprm_check_security(struct linux_binprm *bprm)
@@ -550,90 +531,55 @@ static int compsec_file_permission(struct file *file, int mask)
     const unsigned int *process_sec_field_ptr;
     unsigned int process_classification;
     unsigned int file_classification;
-    const char *op_type_str = "access"; // Default operation type string
+    const char *op_type_str = "access"; 
 
-    // 1. Exemption for the init process (PID 1)
-    // 'current' is a macro pointing to the current task_struct.
-    // 'tgid' is the Thread Group ID, which is the Process ID for the main thread.
     if (current->tgid == 1) {
-        return 0; // Grant access unconditionally
+        return 0; 
     }
 
-    // 2. Basic NULL pointer checks for 'file' and its 'dentry'.
-    // These are critical for preventing kernel panics if invalid data is passed,
-    // though in normal kernel operation, 'file' and 'file->f_path.dentry'
-    // should be valid when this hook is called.
     if (!file || !file->f_path.dentry) {
-        WARN_ON_ONCE(1); // This should ideally never happen.
-        return -EINVAL;  // Invalid argument
+        WARN_ON_ONCE(1); 
+        return -EINVAL; 
     }
     dentry = file->f_path.dentry;
-    inode = dentry->d_inode; // Get the inode from the dentry.
+    inode = dentry->d_inode; 
     if (!inode) {
-        WARN_ON_ONCE(1); // Dentry without an inode is also highly unusual here.
-        return -EINVAL;  // Invalid argument
+        WARN_ON_ONCE(1); 
+        return -EINVAL;  
     }
 
     if (!S_ISREG(inode->i_mode)) {
-    // If it's NOT a regular file, bypass BLP checks for this hook.
-        return 0; // Grant access from compsec's BLP perspective
+        return 0; 
     }
 
-    // 3. Get the current process's classification.
-    // 'current_cred()' gets the credentials of the currently running process.
     process_sec_field_ptr = get_process_security_field(current_cred());
-
-    // If process_sec_field_ptr is NULL, our LSM couldn't get the process's
-    // security data (e.g., cred_alloc_blank/prepare failed, or current_cred() was problematic).
-    // This is an internal error state for our LSM. Deny access.
     if (!process_sec_field_ptr) {
-        // Logging this internal failure might be useful for debugging, but
-        // project constraints restrict printk usage to access rejections.
-        return -EACCES; // Access denied due to missing process security info
+        return -EACCES;
     }
     process_classification = *process_sec_field_ptr;
-
-    // 4. Get the file's classification using our helper function.
-    // The helper handles defaulting to COMPSEC_CLASS_UNCLASSIFIED if xattr is
-    // missing or invalid, and uses COMPSEC_CLASS_MAX for validation.
     file_classification = get_file_classification_from_dentry(dentry);
 
-    // 5. Enforce Bell-LaPadula "Read Down" rule
-    // Check if the requested operation includes reading.
     if (mask & MAY_READ) {
-        op_type_str = "read"; // For logging
-        // Policy: Process can read if its classification is >= file's classification.
-        // "תהליך ... יוכל לקרוא מקבצים שסיווגם C ומטה" (File Class <= Process Class)
-        // Therefore, deny if process_classification < file_classification.
+        op_type_str = "read"; 
         if (process_classification < file_classification) {
             printk(KERN_INFO "compsec: PID %d (%s) classification %u REJECTED %s from file (inode %lu) classification %u\n",
                    current->tgid, current->comm, process_classification,
                    op_type_str, inode->i_ino, file_classification);
-            return -EACCES; // Access denied
+            return -EACCES; 
         }
     }
 
-    // 6. Enforce Bell-LaPadula "Write Up" rule
-    // Check if the requested operation includes writing.
-    // Note: MAY_APPEND implies writing. You might need to handle it explicitly
-    // if your policy for APPEND differs, but for simple BLP, it's a form of write.
-    if (mask & (MAY_WRITE | MAY_APPEND)) { // Consider MAY_APPEND as a write operation
-        op_type_str = (mask & MAY_APPEND) ? "append" : "write"; // For logging
-        // Policy: Process can write if its classification is <= file's classification.
-        // Therefore, deny if process_classification > file_classification.
+    if (mask & (MAY_WRITE | MAY_APPEND)) { 
+        op_type_str = (mask & MAY_APPEND) ? "append" : "write";
         if (process_classification > file_classification) {
             printk(KERN_INFO "compsec: PID %d (%s) classification %u REJECTED %s from file (inode %lu) classification %u\n",
                    current->tgid, current->comm, process_classification,
                    op_type_str, inode->i_ino, file_classification);
-            return -EACCES; // Access denied
+            return -EACCES;
         }
     }
 
-    // 7. If no rules were violated, grant access.
-    // Other masks like MAY_EXEC are not explicitly handled by these BLP rules,
-    // so access for them would be implicitly allowed unless other checks deny.
-    // For this assignment, focusing on read/write is key.
-    return 0; // Access permitted
+    return 0; 
 }
 
 static int compsec_file_alloc_security(struct file *file)
@@ -714,10 +660,9 @@ static int compsec_cred_alloc_blank(struct cred *cred, gfp_t gfp)
 
     sec_field = kmalloc(sizeof(unsigned int), gfp);
     if (!sec_field) {
-        return -ENOMEM; // Out of memory
+        return -ENOMEM; 
     }
 
-    // Initialize to the default classification using the macro.
     *sec_field = COMPSEC_CLASS_UNCLASSIFIED;
     cred->security = sec_field;
 
@@ -729,19 +674,12 @@ static int compsec_cred_alloc_blank(struct cred *cred, gfp_t gfp)
  */
 static void compsec_cred_free(struct cred *cred)
 {
-    unsigned int *sec_data; // Declare a pointer to hold our security data
-    // Retrieve the pointer from cred->security.
-    // This pointer was set in compsec_cred_alloc_blank or compsec_cred_prepare.
+    unsigned int *sec_data; 
     sec_data = (unsigned int *)cred->security;
 
-    // Check if the pointer is not NULL before attempting to free it.
-    // This is important because cred->security might be NULL if, for example,
-    // the memory allocation failed in the earlier hooks.
-    // kfree() itself can handle a NULL pointer (it will do nothing),
-    // but the explicit check is good practice and makes the intent clear.
     if (sec_data != NULL) {
-        kfree(sec_data);         // Free the allocated memory.
-        cred->security = NULL;   // Set cred->security to NULL to avoid a dangling pointer.
+        kfree(sec_data);        
+        cred->security = NULL;   
     }
 }
 
@@ -753,7 +691,6 @@ static int compsec_cred_prepare(struct cred *new, const struct cred *old, gfp_t 
     unsigned int *new_sec_field;
     const unsigned int *old_sec_field_ptr;
 
-    // Get the security field from the old credentials using our helper.
     old_sec_field_ptr = get_process_security_field(old);
 
     new_sec_field = kmalloc(sizeof(unsigned int), gfp);
@@ -762,19 +699,13 @@ static int compsec_cred_prepare(struct cred *new, const struct cred *old, gfp_t 
     }
 
     if (old_sec_field_ptr) {
-        // Parent had a security field, inherit its classification value.
         *new_sec_field = *old_sec_field_ptr;
     } else {
-        // This case implies old was NULL (handled by get_process_security_field returning NULL)
-        // or old_cred->security was NULL (e.g., if compsec_cred_alloc_blank failed for init_task).
-        // For robustness, set a default classification using the macro.
-        // A WARN_ON_ONCE(old_cred && !old_sec_field_ptr) could be added here if old_cred
-        // was expected to always have a security field after alloc_blank.
         *new_sec_field = COMPSEC_CLASS_UNCLASSIFIED;
     }
 
     new->security = new_sec_field;
-    return 0; // Success
+    return 0; 
 }
 
 /*
