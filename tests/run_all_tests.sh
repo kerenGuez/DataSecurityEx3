@@ -54,7 +54,37 @@ for (( CLASS=3; CLASS>=0; CLASS-- )); do
 done
 
 # STEP 3: Content check
-/bin/su3 -l user3 -c "/bin/bash3 $SCRIPT_DIR/check_content_shared_files.sh"
+echo -e "\n--- Verifying Classified File Contents ---"
+
+FILES=("0.txt" "1.txt" "2.txt" "3.txt")
+EXPECTED_CONTENTS=(
+"unclassified"$'\n'"0"
+"confidential"$'\n'"1"$'\n'"0"
+"secret"$'\n'"2"$'\n'"1"$'\n'"0"
+"topsecret"$'\n'"3"$'\n'"2"$'\n'"1"$'\n'"0"
+)
+
+for i in "${!FILES[@]}"; do
+    FILE_PATH="$SHARED_DIR/${FILES[$i]}"
+    EXPECTED="${EXPECTED_CONTENTS[$i]}"
+
+    if [[ ! -f "$FILE_PATH" ]]; then
+        echo -e "${RED}FAIL:${NC} $FILE_PATH does not exist"
+        continue
+    fi
+
+    ACTUAL=$(< "$FILE_PATH")
+
+    if [[ "$ACTUAL" == "$EXPECTED" ]]; then
+        echo -e "${GREEN}SUCCEED:${NC} $FILE_PATH content is as expected"
+    else
+        echo -e "${RED}FAIL:${NC} $FILE_PATH content mismatch"
+        echo -e "${RED}Expected:${NC}"
+        echo "$EXPECTED"
+        echo -e "${RED}Got:${NC}"
+        echo -e "$ACTUAL \n"
+    fi
+done
 
 # STEP 4: Final cleanup
 /bin/su3 -l user0 -c "/bin/bash0 $SCRIPT_DIR/reset_shared_files.sh"
@@ -69,3 +99,4 @@ else
     echo -e "${RED}MASTER TESTER: $fail_count tests failed out of $total_tests${NC}"
     echo -e "=============================="
 fi
+
