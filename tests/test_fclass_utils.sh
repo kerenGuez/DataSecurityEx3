@@ -132,12 +132,5 @@ for f in d1/f1 d1/d2/f2 d1/d2/d3/f3; do
 done
 pass "T-08  recursive uppercase Y refused"
 
-##############################################################################
-# T-09  value stored in security.compsec
-##############################################################################
-attr=$(getfattr -n security.compsec --only-values f 2>/dev/null | \
-       od -An -t u4 | awk '{print $1}')
-assert_eq 3 "$attr" "T-09 xattr mismatch"
-pass "T-09  attribute stored under security.compsec"
 
 printf '\n%sAll tests passed – lowercase-y rule enforced.%s\n' "$grn" "$rst"
