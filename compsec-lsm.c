@@ -473,56 +473,55 @@ static int compsec_inode_removexattr(struct dentry *dentry, const char *name)
   return 0;
 }
 
-/*
- * Copy the inode security context value to the user.
- *
- * Permission check is handled by compsec_inode_getxattr hook.
- */
+
 static int compsec_inode_getsecurity(const struct inode *inode, const char *name, void **buffer, bool alloc)
 {
-	struct dentry *d;
-	int len, ret;
-	void *data;
+    struct dentry *dentry_alias;
+    int attribute_length;        
+    int read_operation_status;  
+    void *attribute_data = NULL;
 
-	if (!inode || !name || !buffer)
-		return -EINVAL;
+    if (!inode || !name || !buffer) {
+        return -EINVAL;
+    }
 
-	if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0)
-		return -EOPNOTSUPP;
+ 
+    if (strncmp(name, XATTR_SECURITY_PREFIX, strlen(XATTR_SECURITY_PREFIX)) != 0) {
+        return -EOPNOTSUPP;
+    }
 
-	d = d_find_alias((struct inode *)inode);
-	if (!d)
-		return -ENOENT;
+    dentry_alias = d_find_alias((struct inode *)inode);
+    if (!dentry_alias) {
+        return -ENOENT;
+    }
 
-	len = vfs_getxattr(d, name, NULL, 0);
-	if (len < 0) {
-		ret = len;
-		goto out_dput;
-	}
+    attribute_length = vfs_getxattr(dentry_alias, name, NULL, 0);
+    if (attribute_length < 0) {
+        dput(dentry_alias);
+        return attribute_length; 
+    }
 
-	if (!alloc) {
-		ret = len;
-		goto out_dput;
-	}
+    if (!alloc) {
+        dput(dentry_alias);
+        return attribute_length;
+    }
 
-	data = kzalloc(len, GFP_KERNEL);
-	if (!data) {
-		ret = -ENOMEM;
-		goto out_dput;
-	}
+    attribute_data = kzalloc(attribute_length, GFP_KERNEL);
+    if (!attribute_data) {
+        dput(dentry_alias);
+        return -ENOMEM;
+    }
 
-	ret = vfs_getxattr(d, name, data, len);
-	if (ret < 0) {
-		kfree(data);
-		goto out_dput;
-	}
+    read_operation_status = vfs_getxattr(dentry_alias, name, attribute_data, attribute_length);
+    if (read_operation_status < 0) {
+        kfree(attribute_data); 
+        dput(dentry_alias);
+        return read_operation_status;
+    }
 
-	*buffer = data;
-	ret = len;
-
-out_dput:
-	dput(d);
-	return ret;
+    *buffer = attribute_data;
+    dput(dentry_alias);
+    return attribute_length; 
 }
 
 static int compsec_inode_setsecurity(struct inode *inode, const char *name,
